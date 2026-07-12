@@ -1,23 +1,22 @@
-cmake_minimum_required(VERSION 3.0.2)
+cmake_minimum_required(VERSION 3.8)
 project(leo_erc_gazebo_worlds)
 
-find_package(catkin REQUIRED COMPONENTS
-  xacro
+find_package(ament_cmake REQUIRED)
+
+install(
+  DIRECTORY
+    media
+    models
+    worlds
+  DESTINATION share/${PROJECT_NAME}
 )
 
-catkin_package()
+if(BUILD_TESTING)
+  find_package(ament_lint_auto REQUIRED)
+  ament_lint_auto_find_test_dependencies()
+endif()
 
-file(GLOB xacro_files worlds/*.world.xacro)
-xacro_add_files(${xacro_files} TARGET generate_world_files)
+ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/gz_sim_resource_path.sh")
+ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/gz_sim_resource_path.dsv.in")
 
-install(DIRECTORY
-  media
-  models
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
-)
-
-install(DIRECTORY worlds
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
-  FILES_MATCHING PATTERN "*.world"
-  PATTERN "sdf" EXCLUDE
-)
+ament_package()

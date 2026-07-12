@@ -1,5 +1,6 @@
 <?xml version="1.0"?>
-<package format="2">
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
   <name>leo_erc_gazebo_worlds</name>
   <version>0.0.0</version>
   <description>
@@ -14,15 +15,15 @@
   <url type="bugtracker">https://github.com/LeoRover/leo_erc_desktop/issues</url>
   <url type="repository">https://github.com/LeoRover/leo_erc_desktop</url>
 
-  <buildtool_depend>catkin</buildtool_depend>
+  <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <exec_depend>gazebo_ros</exec_depend>
-
-  <build_depend>xacro</build_depend>
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_cmake_lint_cmake</test_depend>
+  <test_depend>ament_cmake_xmllint</test_depend>
 
   <export>
-    <gazebo_ros gazebo_media_path="${prefix}"/>
-    <gazebo_ros gazebo_model_path="${prefix}/models"/>
+    <build_type>ament_cmake</build_type>
+    <architecture_independent/>
   </export>
 
 </package>

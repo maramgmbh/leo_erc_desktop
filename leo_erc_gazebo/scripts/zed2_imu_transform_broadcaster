@@ -1,22 +1,48 @@
 #!/usr/bin/env python3
 
-import rospy
-
+import rclpy
 import tf2_ros
-from geometry_msgs.msg import Transform, TransformStamped
+import yaml
+from geometry_msgs.msg import TransformStamped
+from rclpy.node import Node
 
-rospy.init_node('zed2_imu_transform_broadcaster')
 
-tf_frame_prefix = rospy.get_param("~tf_frame_prefix", "")
+class Zed2ImuTransformBroadcaster(Node):
+    def __init__(self):
+        super().__init__("zed2_imu_transform_broadcaster")
 
-broadcaster = tf2_ros.StaticTransformBroadcaster()
-imu_transform = TransformStamped()
+        self.declare_parameter("tf_frame_prefix", "")
+        self.declare_parameter("transform_file", "")
 
-imu_transform.header.stamp = rospy.get_rostime()
-imu_transform.header.frame_id = tf_frame_prefix + "zed2_left_camera_frame"
-imu_transform.child_frame_id = tf_frame_prefix + "zed2_imu_link"
+        tf_frame_prefix = self.get_parameter("tf_frame_prefix").value
+        transform_file = self.get_parameter("transform_file").value
 
-imu_transform.transform = rospy.wait_for_message("zed2/left_cam_imu_transform", Transform)
+        with open(transform_file) as f:
+            transform = yaml.safe_load(f)
 
-broadcaster.sendTransform(imu_transform)
-rospy.spin()
+        self.broadcaster = tf2_ros.StaticTransformBroadcaster(self)
+        imu_transform = TransformStamped()
+        imu_transform.header.stamp = self.get_clock().now().to_msg()
+        imu_transform.header.frame_id = tf_frame_prefix + "zed2_left_camera_frame"
+        imu_transform.child_frame_id = tf_frame_prefix + "zed2_imu_link"
+        imu_transform.transform.translation.x = transform["translation"]["x"]
+        imu_transform.transform.translation.y = transform["translation"]["y"]
+        imu_transform.transform.translation.z = transform["translation"]["z"]
+        imu_transform.transform.rotation.x = transform["rotation"]["x"]
+        imu_transform.transform.rotation.y = transform["rotation"]["y"]
+        imu_transform.transform.rotation.z = transform["rotation"]["z"]
+        imu_transform.transform.rotation.w = transform["rotation"]["w"]
+
+        self.broadcaster.sendTransform(imu_transform)
+
+
+def main():
+    rclpy.init()
+    node = Zed2ImuTransformBroadcaster()
+    rclpy.spin(node)
+    node.destroy_node()
+    rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

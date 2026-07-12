@@ -24,9 +24,8 @@
             </cylinder>
           </geometry>
           <material>
-            <script>
-              <name>Gazebo/Wood</name>
-            </script>
+            <ambient>0.52 0.37 0.26 1.0</ambient>
+            <diffuse>0.52 0.37 0.26 1.0</diffuse>
           </material>
         </visual>
         <collision name="pole_collision">

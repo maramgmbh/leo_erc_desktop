@@ -1,81 +1,122 @@
 #!/usr/bin/env python3
 
-import rospy
-from geometry_msgs.msg import Point, Quaternion, Pose
-from std_srvs.srv import Trigger, TriggerRequest, TriggerResponse
+import rclpy
+from geometry_msgs.msg import Point, Pose, Quaternion
+from rclpy.node import Node
+from rclpy.qos import QoSDurabilityPolicy, QoSProfile
+from ros_gz_interfaces.msg import Entity
+from ros_gz_interfaces.srv import DeleteEntity, SpawnEntity
 from std_msgs.msg import Empty, UInt8
-from gazebo_msgs.srv import SpawnModel, DeleteModel
+from std_srvs.srv import Trigger
 
 
-def pdu_reset(req: TriggerRequest):
-    global probe_cnt
+class PduNode(Node):
+    def __init__(self):
+        super().__init__("pdu_node")
 
-    for i in range(1, probe_cnt + 1):
-        probe_name = probe_basename + str(i)
-        delete_probe_client(
-            model_name=probe_name
+        self.probe_number = 5
+        self.probe_cnt = 0
+
+        self.declare_parameter("probe_description", "")
+        self.declare_parameter("probe_basename", "probe")
+        self.declare_parameter("spawn_reference_frame", "leo::base_footprint")
+        self.declare_parameter("world_name", "default")
+        self.declare_parameter("probe_spawn_translation.x", 0.0)
+        self.declare_parameter("probe_spawn_translation.y", 0.0)
+        self.declare_parameter("probe_spawn_translation.z", 0.0)
+
+        self.probe_model = self.get_parameter("probe_description").value
+        self.probe_basename = self.get_parameter("probe_basename").value
+        self.world_name = self.get_parameter("world_name").value
+        self.spawn_reference_frame = self.get_parameter(
+            "spawn_reference_frame"
+        ).value
+
+        self.pdu_pose = Pose(
+            position=Point(
+                x=self.get_parameter("probe_spawn_translation.x").value,
+                y=self.get_parameter("probe_spawn_translation.y").value,
+                z=self.get_parameter("probe_spawn_translation.z").value,
+            ),
+            orientation=Quaternion(x=0.0, y=0.0, z=0.0, w=1.0),
         )
 
-    probe_cnt = 0
-    pdu_dropped_pub.publish(probe_cnt)
+        latched_qos = QoSProfile(
+            depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL
+        )
+        self.pdu_dropped_pub = self.create_publisher(
+            UInt8, "probe_deployment_unit/probes_dropped", latched_qos
+        )
+        self.publish_probe_count()
 
-    return TriggerResponse(True, "")
+        self.spawn_probe_client = self.create_client(
+            SpawnEntity, f"/world/{self.world_name}/create"
+        )
+        self.delete_probe_client = self.create_client(
+            DeleteEntity, f"/world/{self.world_name}/remove"
+        )
+
+        self.pdu_reset_srv = self.create_service(
+            Trigger, "probe_deployment_unit/home", self.pdu_reset
+        )
+        self.pdu_drop_sub = self.create_subscription(
+            Empty, "probe_deployment_unit/drop", self.pdu_callback, 1
+        )
+
+    def publish_probe_count(self):
+        self.pdu_dropped_pub.publish(UInt8(data=self.probe_cnt))
+
+    def pdu_reset(self, request: Trigger.Request, response: Trigger.Response):
+        for i in range(1, self.probe_cnt + 1):
+            probe_name = self.probe_basename + str(i)
+            req = DeleteEntity.Request()
+            req.entity = Entity(name=probe_name, type=Entity.MODEL)
+            self.delete_probe_client.call_async(req)
+
+        self.probe_cnt = 0
+        self.publish_probe_count()
+
+        response.success = True
+        return response
+
+    def pdu_callback(self, msg: Empty):
+        if self.probe_cnt >= self.probe_number:
+            return
+
+        self.probe_cnt += 1
+        probe_name = self.probe_basename + str(self.probe_cnt)
+
+        req = SpawnEntity.Request()
+        req.entity_factory.name = probe_name
+        req.entity_factory.sdf = self.probe_model
+        req.entity_factory.pose = self.pdu_pose
+        req.entity_factory.relative_to = self.spawn_reference_frame
+
+        future = self.spawn_probe_client.call_async(req)
+        future.add_done_callback(self.spawn_probe_done)
+
+        self.publish_probe_count()
+
+    def spawn_probe_done(self, future):
+        try:
+            response = future.result()
+        except Exception as exc:
+            self.get_logger().error(f"Failed to spawn probe: {exc}")
+            return
+
+        if not response.success:
+            self.get_logger().error("Failed to spawn probe")
 
 
-def pdu_callback(msg: Empty):
-    global probe_cnt
-
-    if (probe_cnt >= probe_number):
-        return
-
-    probe_cnt += 1
-    probe_name = probe_basename + str(probe_cnt)
-
-    log = spawn_probe_client(
-        model_name=probe_name,
-        model_xml=probe_model,
-        robot_namespace='',
-        initial_pose=pdu_pose,
-        reference_frame=spawn_reference_frame
-    )
-
-    if log.success:
-        rospy.loginfo(log.status_message)
-    else:
-        rospy.logerr(log.status_message)
-
-    pdu_dropped_pub.publish(probe_cnt)
+def main():
+    rclpy.init()
+    node = PduNode()
+    node.spawn_probe_client.wait_for_service()
+    node.delete_probe_client.wait_for_service()
+    rclpy.spin(node)
+    node.destroy_node()
+    rclpy.shutdown()
 
 
-rospy.init_node("pdu_node")
-
-probe_number = 5
-probe_cnt = 0
-
-probe_model = rospy.get_param("probe_description")
-probe_basename = rospy.get_param("~probe_basename", "probe")
-spawn_reference_frame = rospy.get_param(
-    "~spawn_reference_frame", "leo::base_footprint")
-
-pdu_translation = rospy.get_param("~probe_spawn_translation")
-pdu_translation = Point(pdu_translation['x'],
-                        pdu_translation['y'],
-                        pdu_translation['z'])
-pdu_pose = Pose(pdu_translation, Quaternion(0, 0, 0, 1))
-
-pdu_dropped_pub = rospy.Publisher(
-    "probe_deployment_unit/probes_dropped",
-    UInt8, queue_size=1, latch=True)
-
-pdu_dropped_pub.publish(probe_cnt)
-
-spawn_probe_client = rospy.ServiceProxy('/gazebo/spawn_urdf_model', SpawnModel)
-delete_probe_client = rospy.ServiceProxy('/gazebo/delete_model', DeleteModel)
-pdu_reset_srv = rospy.Service("probe_deployment_unit/home", Trigger, pdu_reset)
-
-pdu_drop_sub = rospy.Subscriber(
-    "probe_deployment_unit/drop",
-    Empty,
-    pdu_callback)
-
-rospy.spin()
+if __name__ == "__main__":
+    main()

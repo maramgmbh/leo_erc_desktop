@@ -25,7 +25,7 @@
             <size>47 47 6.57519871597</size>
               <texture>
                 <diffuse>model://marsyard2021_terrain/dem/marsyard_terrain_texture.png</diffuse>
-                <normal>file://media/materials/textures/flat_normal.png</normal>
+                <normal>model://marsyard2021_terrain/dem/flat_normal.png</normal>
                 <size>47</size>
               </texture>
           </heightmap>

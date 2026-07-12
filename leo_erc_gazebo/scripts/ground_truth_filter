@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 
-import rospy
 import PyKDL
-
+import rclpy
 from geometry_msgs.msg import Pose
 from nav_msgs.msg import Odometry
+from rclpy.node import Node
 
 
 def pose_to_frame(pose: Pose):
@@ -33,29 +33,43 @@ def frame_to_pose(frame):
     return pose
 
 
-rospy.init_node("ground_truth_filter")
+class GroundTruthFilter(Node):
+    def __init__(self):
+        super().__init__("ground_truth_filter")
 
-x_offset = rospy.get_param("~x_offset", 0.0)
-y_offset = rospy.get_param("~y_offset", 0.0)
-z_offset = rospy.get_param("~z_offset", 0.0)
-yaw_offset = rospy.get_param("~yaw_offset", 0.0)
+        self.declare_parameter("x_offset", 0.0)
+        self.declare_parameter("y_offset", 0.0)
+        self.declare_parameter("z_offset", 0.0)
+        self.declare_parameter("yaw_offset", 0.0)
 
-offset = PyKDL.Frame(
-    PyKDL.Rotation.RotZ(yaw_offset), PyKDL.Vector(x_offset, y_offset, z_offset)
-).Inverse()
+        x_offset = self.get_parameter("x_offset").value
+        y_offset = self.get_parameter("y_offset").value
+        z_offset = self.get_parameter("z_offset").value
+        yaw_offset = self.get_parameter("yaw_offset").value
+
+        self.offset = PyKDL.Frame(
+            PyKDL.Rotation.RotZ(yaw_offset), PyKDL.Vector(x_offset, y_offset, z_offset)
+        ).Inverse()
+
+        self.ground_truth_pub = self.create_publisher(Odometry, "ground_truth", 1)
+        self.ground_truth_sub = self.create_subscription(
+            Odometry, "ground_truth_raw", self.ground_truth_raw_callback, 1
+        )
+
+    def ground_truth_raw_callback(self, msg: Odometry):
+        frame = self.offset * pose_to_frame(msg.pose.pose)
+        msg.pose.pose = frame_to_pose(frame)
+
+        self.ground_truth_pub.publish(msg)
 
 
-def ground_truth_raw_callback(msg: Odometry):
-    frame = offset * pose_to_frame(msg.pose.pose)
-    msg.pose.pose = frame_to_pose(frame)
+def main():
+    rclpy.init()
+    node = GroundTruthFilter()
+    rclpy.spin(node)
+    node.destroy_node()
+    rclpy.shutdown()
 
-    ground_truth_pub.publish(msg)
 
-
-ground_truth_pub = rospy.Publisher("ground_truth", Odometry, queue_size=1)
-
-ground_truth_sub = rospy.Subscriber(
-    "ground_truth_raw", Odometry, ground_truth_raw_callback, queue_size=1
-)
-
-rospy.spin()
+if __name__ == "__main__":
+    main()

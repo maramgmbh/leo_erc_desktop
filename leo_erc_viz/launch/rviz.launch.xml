@@ -1,0 +1,6 @@
+<launch version="0.1.1">
+  <arg name="config" default="robot" />
+  <arg name="rviz_file" default="$(find-pkg-share leo_erc_viz)/rviz/$(var config).rviz" />
+
+  <node pkg="rviz2" exec="rviz2" args="-d $(var rviz_file)" output="screen" />
+</launch>

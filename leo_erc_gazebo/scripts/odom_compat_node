@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 
-import rospy
 import PyKDL
-
+import rclpy
 from geometry_msgs.msg import Pose, TwistWithCovariance
 from nav_msgs.msg import Odometry
-from std_srvs.srv import Trigger, TriggerRequest, TriggerResponse
+from rclpy.node import Node
 from std_msgs.msg import Empty as EmptyMsg
 from std_srvs.srv import Empty as EmptySrv
+from std_srvs.srv import Trigger
 
 
 def pose_to_frame(pose: Pose):
@@ -36,64 +36,78 @@ def frame_to_pose(frame):
     return pose
 
 
-def update_offset():
-    global offset
-    offset = pose_to_frame(last_pose).Inverse()
+class OdomCompat(Node):
+    def __init__(self):
+        super().__init__("odom_compat_node")
+
+        self.last_pose = Pose()
+        self.last_pose.orientation.w = 1.0
+        self.offset = PyKDL.Frame()
+
+        self.wheel_odom_pub = self.create_publisher(
+            Odometry, "wheel_odom_with_covariance", 1
+        )
+        self.wheel_odom_sub = self.create_subscription(
+            Odometry, "odom", self.wheel_odom_callback, 1
+        )
+        self.wheel_odom_reset_srv = self.create_service(
+            Trigger, "firmware/reset_odometry", self.wheel_odom_reset
+        )
+
+        self.zed2_odom_pub = self.create_publisher(Odometry, "zed2/odom", 1)
+        self.zed2_odom_sub = self.create_subscription(
+            Odometry, "gazebo/zed2/odom", self.zed2_odom_callback, 1
+        )
+        self.zed2_reset_odom_client = self.create_client(
+            EmptySrv, "gazebo/zed2/reset_odom"
+        )
+        self.zed2_reset_odom_sub = self.create_subscription(
+            EmptyMsg, "zed2/reset_odometry", self.zed2_reset_odom_callback, 1
+        )
+
+        self.get_logger().info("Waiting for gazebo/zed2/reset_odom service...")
+        self.zed2_reset_odom_client.wait_for_service()
+
+        # Wait 10 s for the ZED2 odometry to settle, then reset it once,
+        # mirroring the original ROS 1 startup behavior.
+        self.zed2_reset_timer = self.create_timer(10.0, self.initial_zed2_reset)
+
+    def initial_zed2_reset(self):
+        self.zed2_reset_timer.cancel()
+        self.get_logger().info("Resetting ZED2 odometry")
+        self.zed2_reset_odom_client.call_async(EmptySrv.Request())
+
+    def update_offset(self):
+        self.offset = pose_to_frame(self.last_pose).Inverse()
+
+    def wheel_odom_callback(self, msg: Odometry):
+        self.last_pose = msg.pose.pose
+
+        frame = self.offset * pose_to_frame(msg.pose.pose)
+        msg.pose.pose = frame_to_pose(frame)
+
+        self.wheel_odom_pub.publish(msg)
+
+    def wheel_odom_reset(self, request: Trigger.Request, response: Trigger.Response):
+        self.update_offset()
+        response.success = True
+        return response
+
+    def zed2_odom_callback(self, msg: Odometry):
+        msg.twist = TwistWithCovariance()
+        self.zed2_odom_pub.publish(msg)
+
+    def zed2_reset_odom_callback(self, msg: EmptyMsg):
+        self.zed2_reset_odom_client.call_async(EmptySrv.Request())
 
 
-def wheel_odom_callback(msg: Odometry):
-    global last_pose
-    last_pose = msg.pose.pose
-
-    frame = offset * pose_to_frame(msg.pose.pose)
-    msg.pose.pose = frame_to_pose(frame)
-
-    wheel_odom_pub.publish(msg)
+def main():
+    rclpy.init()
+    node = OdomCompat()
+    rclpy.spin(node)
+    node.destroy_node()
+    rclpy.shutdown()
 
 
-def wheel_odom_reset(req: TriggerRequest):
-    update_offset()
-    return TriggerResponse(True, "")
-
-
-def zed2_odom_callback(msg: Odometry):
-    msg.twist = TwistWithCovariance()
-    zed2_odom_pub.publish(msg)
-
-
-def zed2_reset_odom_callback(msg: EmptyMsg):
-    zed2_reset_odom()
-
-
-rospy.init_node("odom_compat_node")
-
-last_pose = Pose()
-last_pose.orientation.w = 1.0
-offset = PyKDL.Frame()
-
-wheel_odom_pub = rospy.Publisher("wheel_odom_with_covariance", Odometry, queue_size=1)
-wheel_odom_sub = rospy.Subscriber(
-    "gazebo/controllers/diff_drive/odom",
-    Odometry,
-    wheel_odom_callback,
-    tcp_nodelay=True,
-)
-wheel_odom_reset_srv = rospy.Service(
-    "firmware/reset_odometry", Trigger, wheel_odom_reset
-)
-
-zed2_odom_pub = rospy.Publisher("zed2/odom", Odometry, queue_size=1)
-zed2_odom_sub = rospy.Subscriber(
-    "gazebo/zed2/odom", Odometry, zed2_odom_callback, tcp_nodelay=True
-)
-zed2_reset_odom = rospy.ServiceProxy("gazebo/zed2/reset_odom", EmptySrv)
-zed2_reset_odom_sub = rospy.Subscriber(
-    "zed2/reset_odometry", EmptyMsg, zed2_reset_odom_callback
-)
-
-rospy.wait_for_service("gazebo/zed2/reset_odom")
-rospy.sleep(10.0)
-rospy.loginfo("Resetting ZED2 odometry")
-zed2_reset_odom()
-
-rospy.spin()
+if __name__ == "__main__":
+    main()
